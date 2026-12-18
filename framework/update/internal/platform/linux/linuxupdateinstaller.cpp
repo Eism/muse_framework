@@ -22,6 +22,7 @@
 #include "linuxupdateinstaller.h"
 
 #include <cstring>
+#include <optional>
 #include <unistd.h>
 
 #include <QByteArray>
@@ -30,7 +31,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QStringList>
+#include <QTemporaryDir>
 #include <QTextStream>
 
 #include "../../../updateerrors.h"
@@ -80,6 +83,157 @@ bool isAppImageFile(const QString& path)
 bool isWritable(const QString& path)
 {
     return ::access(path.toUtf8().constData(), W_OK) == 0;
+}
+
+struct AppImageIdentity {
+    QString desktopFileName;
+    QString wmClass;
+};
+
+QString readDesktopWmClass(const QString& desktopFilePath)
+{
+    QFile file(desktopFilePath);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return QString();
+    }
+
+    bool inDesktopEntry = false;
+    QTextStream in(&file);
+    while (!in.atEnd()) {
+        const QString line = in.readLine().trimmed();
+        if (line.isEmpty() || line.startsWith('#')) {
+            continue;
+        }
+        if (line.startsWith('[')) {
+            inDesktopEntry = (line == "[Desktop Entry]");
+            continue;
+        }
+        if (inDesktopEntry && line.startsWith("StartupWMClass=")) {
+            return line.mid(static_cast<qsizetype>(std::strlen("StartupWMClass="))).trimmed();
+        }
+    }
+
+    return QString();
+}
+
+std::optional<AppImageIdentity> readAppImageIdentityFromDir(const QString& rootDir)
+{
+    const QDir dir(rootDir);
+    if (!dir.exists()) {
+        return std::nullopt;
+    }
+
+    const QStringList rawEntries = dir.entryList({ "*.desktop" }, QDir::Files | QDir::System);
+    QStringList entries;
+    for (const QString& entry : rawEntries) {
+        const QFileInfo info(dir.filePath(entry));
+        if (info.isFile() || info.isSymLink()) {
+            entries.append(entry);
+        }
+    }
+    if (entries.size() != 1) {
+        LOGE() << "expected exactly one root .desktop file in " << rootDir << ", found " << entries.size();
+        return std::nullopt;
+    }
+
+    const QString desktopName = entries.first();
+    return AppImageIdentity { desktopName, readDesktopWmClass(dir.filePath(desktopName)) };
+}
+
+bool runAppImageExtract(const QString& packagePath, const QString& workDir, const QString& pattern)
+{
+    QProcess process;
+    process.setWorkingDirectory(workDir);
+
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.remove("APPDIR");
+    env.remove("APPIMAGE");
+    env.remove("ARGV0");
+    process.setProcessEnvironment(env);
+
+    process.start(packagePath, { "--appimage-extract", pattern });
+    if (!process.waitForFinished(15000)) {
+        LOGE() << "timed out extracting metadata from AppImage: " << packagePath;
+        process.kill();
+        process.waitForFinished(3000);
+        return false;
+    }
+
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+        LOGE() << "failed to extract metadata from AppImage: " << packagePath
+               << ", exitCode=" << process.exitCode()
+               << ", stderr=" << QString::fromUtf8(process.readAllStandardError()).trimmed();
+        return false;
+    }
+
+    return true;
+}
+
+std::optional<AppImageIdentity> inspectStagedAppImageIdentity(const QString& packagePath)
+{
+    QTemporaryDir tempDir;
+    if (!tempDir.isValid()) {
+        LOGE() << "failed to create temporary directory for AppImage inspection";
+        return std::nullopt;
+    }
+
+    if (!runAppImageExtract(packagePath, tempDir.path(), "*.desktop")) {
+        return std::nullopt;
+    }
+
+    const QString rootDir = tempDir.path() + "/squashfs-root";
+    auto identity = readAppImageIdentityFromDir(rootDir);
+    if (!identity) {
+        return std::nullopt;
+    }
+
+    // Some AppImages put a relative symlink at the root pointing into share/applications/.
+    const QFileInfo desktopInfo(QDir(rootDir).filePath(identity->desktopFileName));
+    if (identity->wmClass.isEmpty() && desktopInfo.isSymLink()) {
+        QString target = QFile::symLinkTarget(desktopInfo.filePath());
+        if (target.startsWith(rootDir + "/")) {
+            target = target.mid(rootDir.size() + 1);
+        }
+        if (!target.isEmpty() && !QDir::isAbsolutePath(target) && runAppImageExtract(packagePath, tempDir.path(), target)) {
+            identity->wmClass = readDesktopWmClass(desktopInfo.filePath());
+        }
+    }
+
+    return identity;
+}
+
+bool verifyAppImageIdentity(const QString& packagePath)
+{
+    const QByteArray appDir = qgetenv("APPDIR");
+    if (appDir.isEmpty()) {
+        LOGE() << "APPDIR is not set; cannot verify running AppImage identity";
+        return false;
+    }
+
+    const auto running = readAppImageIdentityFromDir(QFile::decodeName(appDir));
+    if (!running) {
+        LOGE() << "failed to read running AppImage identity from " << QFile::decodeName(appDir);
+        return false;
+    }
+
+    const auto staged = inspectStagedAppImageIdentity(packagePath);
+    if (!staged) {
+        return false;
+    }
+
+    if (staged->desktopFileName != running->desktopFileName) {
+        LOGE() << "refusing to swap AppImage with mismatched desktop entry: running="
+               << running->desktopFileName << ", staged=" << staged->desktopFileName;
+        return false;
+    }
+
+    if (!running->wmClass.isEmpty() && staged->wmClass != running->wmClass) {
+        LOGE() << "refusing to swap AppImage with mismatched StartupWMClass: running="
+               << running->wmClass << ", staged=" << staged->wmClass;
+        return false;
+    }
+
+    return true;
 }
 
 //! Extract the executable path from a `.desktop` `Exec=` value (everything
@@ -224,7 +378,7 @@ RetVal<muse::io::path_t> LinuxUpdateInstaller::prepareUpdate(const muse::io::pat
     }
 
     // 2. The download has no executable bit; the swapped-in file must be
-    //    runnable.
+    //    runnable (and executable to inspect its embedded metadata below).
     const QFile::Permissions permissions
         = QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner
           | QFile::ReadGroup | QFile::ExeGroup
@@ -232,6 +386,14 @@ RetVal<muse::io::path_t> LinuxUpdateInstaller::prepareUpdate(const muse::io::pat
 
     if (!QFile::setPermissions(package, permissions)) {
         LOGE() << "failed to make update package executable: " << package;
+        return RetVal<muse::io::path_t>(make_ret(Err::UnknownError));
+    }
+
+    // 3. Pin product identity (root .desktop ID and StartupWMClass) so a
+    //    different product, major version, or channel cannot overwrite the
+    //    running AppImage in place.
+    if (!verifyAppImageIdentity(package)) {
+        LOGE() << "update package failed AppImage identity check: " << package;
         return RetVal<muse::io::path_t>(make_ret(Err::UnknownError));
     }
 
