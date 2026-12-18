@@ -52,6 +52,9 @@ private:
     //! Team ID from the running bundle's code signature, empty for ad-hoc.
     QString ownTeamIdentifier() const;
 
+    //! CFBundleIdentifier from the running bundle's Info.plist.
+    QString ownBundleIdentifier() const;
+
     Ret verifyPackageSignature(const QString& package) const;
     Ret unpackDmg(const QString& package, const QString& stagingDir) const;
 };

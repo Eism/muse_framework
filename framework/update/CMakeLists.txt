@@ -56,6 +56,14 @@ if (OS_IS_MAC)
         internal/platform/mac/macupdateinstaller.h
     )
 
+    # CoreFoundation pulls in <mach/arm/vm_types.h> whose integer_t collides
+    # with `using namespace muse;` from earlier files in a unity translation unit.
+    set_source_files_properties(internal/platform/mac/macupdateinstaller.cpp PROPERTIES
+        SKIP_UNITY_BUILD_INCLUSION ON
+    )
+
+    target_link_libraries(muse_update PRIVATE "-framework CoreFoundation")
+
     # A universal build updates to the universal package
     list(LENGTH CMAKE_OSX_ARCHITECTURES osx_arch_count)
     if (osx_arch_count GREATER 1)

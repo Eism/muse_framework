@@ -23,6 +23,8 @@
 
 #include <unistd.h>
 
+#include <CoreFoundation/CoreFoundation.h>
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -41,6 +43,7 @@ using namespace muse::update;
 static const QString HELPER_NAME("museupdater");
 
 static QString teamIdentifier(const QString& path);
+static QString bundleIdentifier(const QString& bundlePath);
 
 io::path_t MacUpdateInstaller::currentBundlePath() const
 {
@@ -63,6 +66,12 @@ QString MacUpdateInstaller::ownTeamIdentifier() const
     return team;
 }
 
+QString MacUpdateInstaller::ownBundleIdentifier() const
+{
+    static const QString bundleId = bundleIdentifier(currentBundlePath().toQString());
+    return bundleId;
+}
+
 bool MacUpdateInstaller::isInPlaceUpdateSupported() const
 {
     const QString bundlePath = currentBundlePath().toQString();
@@ -74,10 +83,10 @@ bool MacUpdateInstaller::isInPlaceUpdateSupported() const
         return false;
     }
 
-    //! NOTE: Without a team identifier on the running bundle there is nothing
-    //! to pin the update's signature to; fall back to the manual install flow,
-    //! where Gatekeeper assesses the package instead.
-    if (ownTeamIdentifier().isEmpty()) {
+    //! NOTE: Without a team identifier or bundle identifier on the running
+    //! bundle there is nothing to pin the update to; fall back to the manual
+    //! install flow, where Gatekeeper assesses the package instead.
+    if (ownTeamIdentifier().isEmpty() || ownBundleIdentifier().isEmpty()) {
         return false;
     }
 
@@ -131,7 +140,19 @@ RetVal<muse::io::path_t> MacUpdateInstaller::prepareUpdate(const muse::io::path_
         return RetVal<muse::io::path_t>(make_ret(Err::UnknownError));
     }
 
-    // 4. Remove the quarantine attribute set by the download.
+    // 4. Verify the staged bundle has the same CFBundleIdentifier as the
+    //    running bundle: swapping a different product or major version line
+    //    into the existing .app path would silently change the app's identity
+    //    and invalidate TCC grants, preferences, and extensions.
+    const QString ownBundleId = ownBundleIdentifier();
+    const QString stagedBundleId = bundleIdentifier(stagingApp);
+    if (ownBundleId.isEmpty() || stagedBundleId != ownBundleId) {
+        LOGE() << "staged bundle identifier \"" << stagedBundleId << "\" does not match running bundle \"" << ownBundleId << "\"";
+        staging.removeRecursively();
+        return RetVal<muse::io::path_t>(make_ret(Err::UnknownError));
+    }
+
+    // 5. Remove the quarantine attribute set by the download.
     QProcess::execute("/usr/bin/xattr", { "-dr", "com.apple.quarantine", stagingApp });
 
     return RetVal<muse::io::path_t>::make_ok(muse::io::path_t(stagingApp));
@@ -167,6 +188,7 @@ Ret MacUpdateInstaller::finalizeUpdate(const muse::io::path_t& preparedPath, con
         "--dst", bundlePath,
         "--relaunch", bundlePath,
         "--team", ownTeamIdentifier(),
+        "--bundle-id", ownBundleIdentifier(),
         "--log", logPath
     };
 
@@ -198,6 +220,33 @@ static QString teamIdentifier(const QString& path)
     }
 
     return QString();
+}
+
+//! CFBundleIdentifier from `bundlePath/Contents/Info.plist`, empty on error.
+static QString bundleIdentifier(const QString& bundlePath)
+{
+    const QByteArray utf8 = bundlePath.toUtf8();
+    CFURLRef url = ::CFURLCreateFromFileSystemRepresentation(
+        kCFAllocatorDefault,
+        reinterpret_cast<const UInt8*>(utf8.constData()),
+        utf8.size(),
+        /*isDirectory*/ true);
+    if (!url) {
+        return QString();
+    }
+
+    QString result;
+    CFDictionaryRef info = ::CFBundleCopyInfoDictionaryForURL(url);
+    if (info) {
+        const void* value = ::CFDictionaryGetValue(info, kCFBundleIdentifierKey);
+        if (value && ::CFGetTypeID(value) == ::CFStringGetTypeID()) {
+            result = QString::fromCFString(static_cast<CFStringRef>(value));
+        }
+        ::CFRelease(info);
+    }
+
+    ::CFRelease(url);
+    return result;
 }
 
 Ret MacUpdateInstaller::verifyPackageSignature(const QString& package) const

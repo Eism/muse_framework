@@ -31,9 +31,12 @@ bool waitForProcessExit(long long pid, int timeoutMs);
 
 #ifndef _WIN32
 //! Verify that the swapped-in install at `path` is launchable.
-//! On macOS this checks the code signature and requires it to be made by
-//! `team`; elsewhere `team` is unused and this just checks existence.
-bool verifyInstall(const std::string& path, const std::string& team);
+//! On macOS this checks the code signature and requires it to match `team` and
+//! `bundleId`; elsewhere they are unused and this just checks the file format.
+bool verifyInstall(const std::string& path, const std::string& team, const std::string& bundleId);
+
+//! Refresh OS caches/integration for the newly swapped-in install at `path`.
+void postSwap(const std::string& path);
 
 //! Launch the updated application. `path` is an .app bundle on macOS,
 //! an executable on Linux.

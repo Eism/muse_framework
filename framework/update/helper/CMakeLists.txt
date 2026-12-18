@@ -72,6 +72,10 @@ if (OS_IS_LIN)
     endif()
 endif()
 
+if (OS_IS_MAC)
+    target_link_libraries(${UPDATE_HELPER_TARGET} PRIVATE "-framework CoreServices")
+endif()
+
 if (OS_IS_WIN)
     target_link_libraries(${UPDATE_HELPER_TARGET} PRIVATE
         taskschd  # CLSID_TaskScheduler, IID_ITaskService, IID_IExecAction
