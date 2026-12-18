@@ -37,6 +37,11 @@ void UpdateConfigurationStub::setAllowUpdateOnPreRelease(bool)
 {
 }
 
+bool UpdateConfigurationStub::allowInPlaceMajorUpgrade() const
+{
+    return false;
+}
+
 bool UpdateConfigurationStub::needCheckForUpdate() const
 {
     return false;

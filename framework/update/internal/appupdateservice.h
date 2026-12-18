@@ -91,6 +91,8 @@ private:
     muse::io::path_t preparedUpdatePath() const;
     void resetPreparedUpdate();
 
+    bool isMajorUpgrade(const ReleaseInfo& info) const;
+
     InstallProgressUi makeInstallProgressUi() const;
 
     //! Ordered list of acceptable asset suffixes for this platform, most

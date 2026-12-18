@@ -83,7 +83,7 @@ void AppUpdateScenario::checkForUpdate(bool manual)
         m_checkInProgress = false;
 
         if (!manual && res.ret && hasUpdate()) {
-            if (configuration()->autoUpdateEnabled()) {
+            if (configuration()->autoUpdateEnabled() && !isSideBySideMajorUpgrade(res.val)) {
                 downloadUpdateInBackground();
             } else {
                 showUpdateAvailableToast(res.val, /*downloaded*/ false);
@@ -157,12 +157,15 @@ Promise<IInteractive::Result> AppUpdateScenario::showNoUpdateMsg()
 
 Promise<Ret> AppUpdateScenario::showReleaseInfo(const ReleaseInfo& info, bool readyToInstall)
 {
+    const bool sideBySide = isSideBySideMajorUpgrade(info);
+
     UriQuery query("muse://update/appreleaseinfo");
     query.addParam("appName", Val(application()->title().toStdString()));
     query.addParam("version", Val(info.version));
     query.addParam("notes", Val(info.notes));
     query.addParam("previousReleasesNotes", Val(releasesNotesToValList(info.previousReleasesNotes)));
     query.addParam("readyToInstall", Val(readyToInstall));
+    query.addParam("sideBySide", Val(sideBySide));
     query.addParam("autoUpdateEnabled", Val(configuration()->autoUpdateEnabled()));
 
     return interactive()->open(query).then<Ret>(this, [this, info, readyToInstall](const Val& val, auto resolve) {
@@ -219,14 +222,24 @@ void AppUpdateScenario::showUpdateAvailableToast(const ReleaseInfo& info, bool d
     constexpr int seeDetailsBtn = int(toast::ToastActionCode::Custom) + 1;
     constexpr int installBtn = int(toast::ToastActionCode::Custom) + 2;
 
-    const std::string msg = muse::qtrc("update", "%1 %2 is now ready to install.")
-                            .arg(application()->title().toQString(), QString::fromStdString(info.version)).toStdString();
+    const bool sideBySide = isSideBySideMajorUpgrade(info);
+    const std::string title = sideBySide
+                              ? muse::trc("update", "New major version available")
+                              : muse::trc("update", "New update available");
+    const std::string msg = sideBySide
+                            ? muse::qtrc("update", "%1 %2 is available and installs alongside your current version.")
+                              .arg(application()->title().toQString(), QString::fromStdString(info.version)).toStdString()
+                            : muse::qtrc("update", "%1 %2 is now ready to install.")
+                              .arg(application()->title().toQString(), QString::fromStdString(info.version)).toStdString();
+    const std::string installBtnText = sideBySide
+                                       ? (downloaded ? muse::trc("update", "Install") : muse::trc("update", "Download"))
+                                       : (downloaded ? muse::trc("update", "Restart & update") : muse::trc("update", "Install update"));
 
-    toastService()->show(muse::trc("update", "New update available"), msg,
+    toastService()->show(title, msg,
                          muse::ui::IconCode::Code::INFO_FILLED, true,
     {
         { muse::trc("update", "See details"), seeDetailsBtn },
-        { downloaded ? muse::trc("update", "Restart & update") : muse::trc("update", "Install update"), installBtn, /*accent*/ true },
+        { installBtnText, installBtn, /*accent*/ true },
     }).onResolve(this, [this, info, downloaded](const toast::ToastResult& result) {
         if (result.isCode(seeDetailsBtn)) {
             showReleaseInfo(info, downloaded).onResolve(this, [](const Ret&) {});
@@ -300,6 +313,15 @@ Promise<Ret> AppUpdateScenario::downloadRelease(bool confirmRestart)
 
 Promise<Ret> AppUpdateScenario::completeInstall(bool confirmRestart)
 {
+    const RetVal<ReleaseInfo>& checkResult = service()->lastCheckResult();
+    if (checkResult.ret && isSideBySideMajorUpgrade(checkResult.val)) {
+        openSideBySideInstaller();
+
+        return async::make_promise<Ret>([](auto resolve, auto) {
+            return resolve(muse::make_ok());
+        });
+    }
+
     if (confirmRestart) {
         return askToCloseAppAndCompleteInstall();
     }
@@ -347,6 +369,32 @@ void AppUpdateScenario::closeAppAndCompleteInstall()
     commandDispatcher()->dispatch(rcommand::Command("command://app/quit"), {
         { "all_instances", Val(false) },
         { "installer_path", Val(packagePath.toStdString()) } });
+}
+
+void AppUpdateScenario::openSideBySideInstaller()
+{
+    const io::path_t packagePath = service()->downloadedReleasePath();
+    if (packagePath.empty()) {
+        platformInteractive()->openUrl(configuration()->appWebSiteUrl());
+        return;
+    }
+
+#if defined(Q_OS_LINUX)
+    platformInteractive()->revealInFileBrowser(packagePath);
+#else
+    platformInteractive()->openUrl(QUrl::fromLocalFile(packagePath.toQString()));
+#endif
+}
+
+bool AppUpdateScenario::isSideBySideMajorUpgrade(const ReleaseInfo& info) const
+{
+    if (!info.isValid() || configuration()->allowInPlaceMajorUpgrade()) {
+        return false;
+    }
+
+    const Version current(application()->fullVersion());
+    const Version update(info.version);
+    return !current.isNull() && !update.isNull() && update.major() != current.major();
 }
 
 bool AppUpdateScenario::shouldIgnoreUpdate(const ReleaseInfo& info) const

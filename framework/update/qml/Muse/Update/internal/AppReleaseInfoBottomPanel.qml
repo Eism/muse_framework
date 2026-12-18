@@ -30,6 +30,7 @@ RowLayout {
 
     property string defaultButtonName: installButton.text
     property bool readyToInstall: false
+    property bool sideBySide: false
     property alias isRemindMeLaterButtonEnabled: remindMeLaterButton.enabled
 
     property NavigationPanel navigationPanel: NavigationPanel {
@@ -87,7 +88,9 @@ RowLayout {
 
         Layout.alignment: Qt.AlignVCenter
 
-        text: root.readyToInstall ? qsTrc("update", "Restart & update") : qsTrc("update", "Install update")
+        text: root.sideBySide
+              ? (root.readyToInstall ? qsTrc("update", "Install") : qsTrc("update", "Download"))
+              : (root.readyToInstall ? qsTrc("update", "Restart & update") : qsTrc("update", "Install update"))
 
         accentButton: true
         orientation: Qt.Horizontal

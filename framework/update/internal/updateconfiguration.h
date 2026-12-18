@@ -48,6 +48,8 @@ public:
     bool allowUpdateOnPreRelease() const override;
     void setAllowUpdateOnPreRelease(bool allow) override;
 
+    bool allowInPlaceMajorUpgrade() const override;
+
     bool needCheckForUpdate() const override;
     void setNeedCheckForUpdate(bool needCheck) override;
     muse::async::Notification needCheckForUpdateChanged() const override;

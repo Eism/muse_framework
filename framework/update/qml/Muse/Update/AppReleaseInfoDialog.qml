@@ -33,6 +33,7 @@ StyledDialogView {
     property string appName: ""
     property string version: ""
     property alias readyToInstall: buttons.readyToInstall
+    property alias sideBySide: buttons.sideBySide
     property alias notes: view.notes
     property alias previousReleasesNotes: view.previousReleasesNotes
     property alias autoUpdateEnabled: autoUpdateSetting.checked
@@ -46,12 +47,13 @@ StyledDialogView {
 
     function setResult(action) {
         root.isFinished = true
+        var value = { action: action }
+        if (!root.sideBySide) {
+            value.autoUpdateEnabled = root.autoUpdateEnabled
+        }
         root.ret = {
             errcode: 0,
-            value: {
-                action: action,
-                autoUpdateEnabled: root.autoUpdateEnabled
-            }
+            value: value
         }
     }
 
@@ -135,9 +137,20 @@ StyledDialogView {
             Layout.rightMargin: -root.margins
         }
 
+        StyledTextLabel {
+            visible: root.sideBySide
+            Layout.fillWidth: true
+
+            text: qsTrc("update", "%1 %2 installs alongside your current version and will not replace it.")
+                .arg(root.appName).arg(root.version)
+            horizontalAlignment: Qt.AlignLeft
+            wrapMode: Text.WordWrap
+        }
+
         AutoUpdateSetting {
             id: autoUpdateSetting
 
+            visible: !root.sideBySide
             Layout.fillWidth: true
 
             appName: root.appName
@@ -158,7 +171,7 @@ StyledDialogView {
             Layout.preferredHeight: childrenRect.height
             Layout.alignment: Qt.AlignBottom
 
-            isRemindMeLaterButtonEnabled: !root.autoUpdateEnabled
+            isRemindMeLaterButtonEnabled: root.sideBySide || !root.autoUpdateEnabled
 
             navigationPanel.section: root.navigationSection
             navigationPanel.order: 1

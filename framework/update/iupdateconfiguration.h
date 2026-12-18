@@ -41,6 +41,8 @@ public:
     virtual bool allowUpdateOnPreRelease() const = 0;
     virtual void setAllowUpdateOnPreRelease(bool allow) = 0;
 
+    virtual bool allowInPlaceMajorUpgrade() const = 0;
+
     virtual bool needCheckForUpdate() const = 0;
     virtual void setNeedCheckForUpdate(bool needCheck) = 0;
     virtual muse::async::Notification needCheckForUpdateChanged() const = 0;

@@ -77,6 +77,9 @@ public:
         m_configuration = std::make_shared<NiceMock<UpdateConfigurationMock> >();
         m_service->configuration.set(m_configuration);
 
+        ON_CALL(*m_configuration, allowInPlaceMajorUpgrade())
+        .WillByDefault(Return(false));
+
         m_networkManagerCreator = std::make_shared<NiceMock<muse::network::NetworkManagerCreatorMock> >();
         m_service->networkManagerCreator.set(m_networkManagerCreator);
 
@@ -193,10 +196,11 @@ public:
     //! [GIVEN] An available release is ready to be downloaded.
     void givenAvailableRelease(const std::string& fileName = "MuseScore.dmg",
                                const std::string& dataPath = "upd",
-                               uint64_t fileSize = 0)
+                               uint64_t fileSize = 0,
+                               const std::string& version = "4.1.0")
     {
         ReleaseInfo info;
-        info.version = "1000.0";
+        info.version = version;
         info.fileName = fileName;
         info.fileUrl = "package-url";
         info.fileSize = fileSize;
@@ -219,9 +223,9 @@ public:
     }
 
     //! [GIVEN] The release can be installed in-place and nothing is downloaded yet
-    void givenInPlaceInstall(uint64_t fileSize = 0)
+    void givenInPlaceInstall(uint64_t fileSize = 0, const std::string& version = "4.1.0")
     {
-        givenAvailableRelease("MuseScore.dmg", "upd", fileSize);
+        givenAvailableRelease("MuseScore.dmg", "upd", fileSize, version);
 
         ON_CALL(*m_updateInstaller, isInPlaceUpdateSupported())
         .WillByDefault(Return(true));
@@ -1258,4 +1262,63 @@ TEST_F(AppUpdateServiceTests, RemoveDownloadedRelease_WhileDownloading_CancelsDo
         return RetVal<Progress>::make_ok(m_downloadProgress);
     }));
     EXPECT_TRUE(m_service->downloadRelease().ret);
+}
+
+TEST_F(AppUpdateServiceTests, CanAutoInstall_MajorUpgradeDisallowedByDefault_ReturnsFalse)
+{
+    //! [GIVEN] The platform supports in-place updates, but the release crosses a major version
+    givenInPlaceInstall(/*fileSize*/ 0, "5.0.0");
+
+    //! [THEN] In-place auto-install is refused
+    EXPECT_FALSE(m_service->canAutoInstall());
+}
+
+TEST_F(AppUpdateServiceTests, CanAutoInstall_MajorUpgradeAllowedByConfig_ReturnsTrue)
+{
+    //! [GIVEN] The release crosses a major version and the app explicitly allows in-place major upgrades
+    givenInPlaceInstall(/*fileSize*/ 0, "5.0.0");
+    ON_CALL(*m_configuration, allowInPlaceMajorUpgrade())
+    .WillByDefault(Return(true));
+
+    //! [THEN] In-place auto-install is allowed
+    EXPECT_TRUE(m_service->canAutoInstall());
+}
+
+TEST_F(AppUpdateServiceTests, DownloadRelease_MajorUpgrade_DownloadsToDownloadsDirWithoutPreparing)
+{
+    //! [GIVEN] A major upgrade release while in-place major upgrades are disallowed
+    givenInPlaceInstall(/*fileSize*/ 0, "5.0.0");
+    ON_CALL(*m_configuration, updateDataPath())
+    .WillByDefault(Return(io::path_t("upd")));
+    ON_CALL(*m_configuration, downloadsPath())
+    .WillByDefault(Return(io::path_t("downloads")));
+    expectDownloadRequest();
+
+    //! [THEN] The package is moved into the user's downloads directory and is not prepared for swap
+    EXPECT_CALL(*m_fileSystem, move(io::path_t("downloads/MuseScore.dmg.part"),
+                                    io::path_t("downloads/MuseScore.dmg"), true))
+    .WillOnce(Return(muse::make_ok()));
+    EXPECT_CALL(*m_updateInstaller, prepareUpdate(_))
+    .Times(0);
+
+    RetVal<Progress> rv = m_service->downloadRelease();
+    ASSERT_TRUE(rv.ret);
+
+    std::optional<ProgressResult> result;
+    rv.val.finished().onReceive(this, [&result](const ProgressResult& res) {
+        result = res;
+    });
+
+    //! [WHEN] The download finishes
+    finishDownload();
+    pump();
+
+    //! [THEN] The package path in downloads is reported, and installUpdate refuses in-place install
+    ASSERT_TRUE(result.has_value());
+    EXPECT_TRUE(result->ret);
+    EXPECT_EQ(result->val.toString(), "downloads/MuseScore.dmg");
+
+    EXPECT_CALL(*m_updateInstaller, finalizeUpdate(_, _))
+    .Times(0);
+    EXPECT_EQ(m_service->installUpdate().code(), static_cast<int>(Ret::Code::NotSupported));
 }

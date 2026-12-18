@@ -29,6 +29,7 @@
 #include "rcommand/tests/mocks/commanddispatchermock.h"
 #include "network/tests/mocks/networkinformationmock.h"
 #include "interactive/tests/mocks/interactivemock.h"
+#include "interactive/tests/mocks/platforminteractivemock.h"
 #include "multiwindows/tests/mocks/multiwindowsprovidermock.h"
 #include "toast/tests/mocks/toastservicemock.h"
 #include "mocks/updateconfigurationmock.h"
@@ -61,6 +62,11 @@ public:
 
         m_configuration = std::make_shared<NiceMock<UpdateConfigurationMock> >();
         m_scenario->configuration.set(m_configuration);
+        ON_CALL(*m_configuration, allowInPlaceMajorUpgrade())
+        .WillByDefault(Return(false));
+
+        m_platformInteractive = std::make_shared<NiceMock<PlatformInteractiveMock> >();
+        m_scenario->platformInteractive.set(m_platformInteractive);
 
         m_service = std::make_shared<NiceMock<AppUpdateServiceMock> >();
         m_scenario->service.set(m_service);
@@ -101,7 +107,7 @@ public:
 
         //! [GIVEN] An update is available and automatic download is enabled
         ReleaseInfo info;
-        info.version = "1000.0";
+        info.version = "4.1.0";
         m_lastCheckResult = RetVal<ReleaseInfo>::make_ok(info);
 
         ON_CALL(*m_service, lastCheckResult())
@@ -159,7 +165,7 @@ public:
                                                        ui::IconCode::Code iconCode, bool dismissible,
                                                        const std::vector<toast::ToastAction>& actions) {
             EXPECT_EQ(title, "New update available");
-            EXPECT_EQ(message, "App 1000.0 is now ready to install.");
+            EXPECT_EQ(message, "App 4.1.0 is now ready to install.");
             EXPECT_EQ(iconCode, ui::IconCode::Code::INFO_FILLED);
             EXPECT_TRUE(dismissible);
 
@@ -193,13 +199,16 @@ public:
     //! The release info dialog: checks the query, then resolves with the given action
     //! ("install", "skip", "remindLater", "close") and the auto-update toggle state once messages are processed
     static auto releaseInfoDialog(bool expectedReadyToInstall, const std::string& action,
-                                  std::optional<bool> autoUpdateEnabled = std::nullopt)
+                                  std::optional<bool> autoUpdateEnabled = std::nullopt,
+                                  const std::string& expectedVersion = "4.1.0",
+                                  bool expectedSideBySide = false)
     {
-        return Invoke([expectedReadyToInstall, action, autoUpdateEnabled](const UriQuery& query) {
+        return Invoke([expectedReadyToInstall, action, autoUpdateEnabled, expectedVersion, expectedSideBySide](const UriQuery& query) {
             EXPECT_EQ(query.uri(), Uri("muse://update/appreleaseinfo"));
             EXPECT_EQ(query.param("appName").toString(), "App");
-            EXPECT_EQ(query.param("version").toString(), "1000.0");
+            EXPECT_EQ(query.param("version").toString(), expectedVersion);
             EXPECT_EQ(query.param("readyToInstall").toBool(), expectedReadyToInstall);
+            EXPECT_EQ(query.param("sideBySide").toBool(), expectedSideBySide);
 
             //! NOTE: The toggle keeps its initial value unless the test says otherwise
             const bool toggle = autoUpdateEnabled.value_or(query.param("autoUpdateEnabled").toBool());
@@ -345,6 +354,7 @@ public:
 
     AppUpdateScenario* m_scenario = nullptr;
     std::shared_ptr<ApplicationMock> m_application;
+    std::shared_ptr<PlatformInteractiveMock> m_platformInteractive;
     std::shared_ptr<rcommand::CommandDispatcherMock> m_commandDispatcher;
     std::shared_ptr<UpdateConfigurationMock> m_configuration;
     std::shared_ptr<AppUpdateServiceMock> m_service;
@@ -615,7 +625,7 @@ TEST_F(AppUpdateScenarioTests, BgDownload_Finished_RestartAndUpdate_QuitsWithout
     .Times(0);
 
     //! [THEN] The installing version is remembered and the app quits with the downloaded package
-    EXPECT_CALL(*m_configuration, setInstallingReleaseVersion("1000.0"));
+    EXPECT_CALL(*m_configuration, setInstallingReleaseVersion("4.1.0"));
     EXPECT_CALL(*m_multiwindowsProvider, quitAllAndRunInstallation(_))
     .Times(0);
     EXPECT_CALL(*m_commandDispatcher, dispatch(_, _))
@@ -726,11 +736,11 @@ TEST_F(AppUpdateScenarioTests, SkipRelease_RemovesPackage_AndClearsReadyUpdate)
     m_downloadProgress.finish(ProgressResult::make_ok(Val(std::string("upd/MuseScore.dmg"))));
 
     //! [THEN] The version is remembered as skipped and the package is deleted
-    EXPECT_CALL(*m_configuration, setSkippedReleaseVersion("1000.0"));
+    EXPECT_CALL(*m_configuration, setSkippedReleaseVersion("4.1.0"));
     EXPECT_CALL(*m_service, removeDownloadedRelease());
 
     //! [WHEN] The user skips the release
-    skipRelease("1000.0");
+    skipRelease("4.1.0");
 }
 
 TEST_F(AppUpdateScenarioTests, SkipRelease_WhileDownloading_DoesNotSurfaceUpdate)
@@ -745,8 +755,8 @@ TEST_F(AppUpdateScenarioTests, SkipRelease_WhileDownloading_DoesNotSurfaceUpdate
 
     //! [WHEN] The user skips the release before the download finishes
     ON_CALL(*m_configuration, skippedReleaseVersion())
-    .WillByDefault(Return("1000.0"));
-    skipRelease("1000.0");
+    .WillByDefault(Return("4.1.0"));
+    skipRelease("4.1.0");
 
     //! [THEN] No toast is shown for the skipped release
     EXPECT_CALL(*m_toastService, show(_, _, _, _, _))
@@ -782,7 +792,7 @@ TEST_F(AppUpdateScenarioTests, DelayedInit_InstallDidNotHappen_NoCompletedUpdate
 {
     //! [GIVEN] The app quit to install a version, but still runs the old one
     ON_CALL(*m_configuration, installingReleaseVersion())
-    .WillByDefault(Return("1000.0"));
+    .WillByDefault(Return("4.1.0"));
 
     //! [THEN] The record is still cleared
     EXPECT_CALL(*m_configuration, setInstallingReleaseVersion(""));
@@ -913,7 +923,7 @@ TEST_F(AppUpdateScenarioTests, AutoCheck_AutoUpdateDisabled_SkippedRelease_NoToa
     ON_CALL(*m_configuration, autoUpdateEnabled())
     .WillByDefault(Return(false));
     ON_CALL(*m_configuration, skippedReleaseVersion())
-    .WillByDefault(Return("1000.0"));
+    .WillByDefault(Return("4.1.0"));
     EXPECT_CALL(*m_service, checkForUpdate())
     .WillOnce(checkForUpdateResolves(m_lastCheckResult));
 
@@ -1038,7 +1048,7 @@ TEST_F(AppUpdateScenarioTests, ManualCheck_SkippedRelease_RemindLater_UnskipsRel
 {
     //! [GIVEN] The user skipped the available release earlier
     ON_CALL(*m_configuration, skippedReleaseVersion())
-    .WillByDefault(Return("1000.0"));
+    .WillByDefault(Return("4.1.0"));
     EXPECT_CALL(*m_service, checkForUpdate())
     .WillOnce(checkForUpdateResolves(m_lastCheckResult));
 
@@ -1058,7 +1068,7 @@ TEST_F(AppUpdateScenarioTests, ManualCheck_SkippedRelease_Install_UnskipsRelease
 {
     //! [GIVEN] The user skipped the available release earlier
     ON_CALL(*m_configuration, skippedReleaseVersion())
-    .WillByDefault(Return("1000.0"));
+    .WillByDefault(Return("4.1.0"));
     EXPECT_CALL(*m_service, checkForUpdate())
     .WillOnce(checkForUpdateResolves(m_lastCheckResult));
 
@@ -1082,7 +1092,7 @@ TEST_F(AppUpdateScenarioTests, ManualCheck_SkippedRelease_Closed_KeepsReleaseSki
 {
     //! [GIVEN] The user skipped the available release earlier
     ON_CALL(*m_configuration, skippedReleaseVersion())
-    .WillByDefault(Return("1000.0"));
+    .WillByDefault(Return("4.1.0"));
     EXPECT_CALL(*m_service, checkForUpdate())
     .WillOnce(checkForUpdateResolves(m_lastCheckResult));
 
@@ -1111,7 +1121,7 @@ TEST_F(AppUpdateScenarioTests, ReleaseInfo_Skip_AppliesAutoUpdateToggle)
 
     //! [THEN] The setting is saved and the release is skipped
     EXPECT_CALL(*m_configuration, setAutoUpdateEnabled(false));
-    EXPECT_CALL(*m_configuration, setSkippedReleaseVersion("1000.0"));
+    EXPECT_CALL(*m_configuration, setSkippedReleaseVersion("4.1.0"));
 
     //! [WHEN] The user checks for updates manually
     m_scenario->checkForUpdate(/*manual*/ true);
@@ -1147,5 +1157,110 @@ TEST_F(AppUpdateScenarioTests, BgDownload_Finished_SeeDetails_AppliesAutoUpdateT
 
     //! [WHEN] The download finishes
     m_downloadProgress.finish(ProgressResult::make_ok(Val(std::string("upd/MuseScore.dmg"))));
+    pump();
+}
+
+TEST_F(AppUpdateScenarioTests, AutoCheck_MajorUpgrade_DoesNotDownloadInBackground_ShowsSideBySideToast)
+{
+    //! [GIVEN] A new major version is available while auto-update is enabled
+    ReleaseInfo info;
+    info.version = "5.0.0";
+    m_lastCheckResult = RetVal<ReleaseInfo>::make_ok(info);
+
+    EXPECT_CALL(*m_service, checkForUpdate())
+    .WillOnce(checkForUpdateResolves(m_lastCheckResult));
+
+    //! [THEN] No background download is started
+    EXPECT_CALL(*m_service, downloadRelease())
+    .Times(0);
+
+    //! [THEN] A side-by-side major version toast is shown
+    EXPECT_CALL(*m_toastService, show(_, _, _, _, _))
+    .WillOnce(Invoke([](const std::string& title, const std::string& message,
+                        ui::IconCode::Code iconCode, bool dismissible,
+                        const std::vector<toast::ToastAction>& actions) {
+        EXPECT_EQ(title, "New major version available");
+        EXPECT_EQ(message, "App 5.0.0 is available and installs alongside your current version.");
+        EXPECT_EQ(iconCode, ui::IconCode::Code::INFO_FILLED);
+        EXPECT_TRUE(dismissible);
+
+        std::vector<std::string> buttons;
+        for (const toast::ToastAction& action : actions) {
+            buttons.push_back(action.text);
+        }
+        EXPECT_EQ(buttons, (std::vector<std::string> { "See details", "Download" }));
+
+        return async::make_promise<toast::ToastResult>([](auto resolve) {
+            return resolve(toast::ToastResult(static_cast<int>(toast::ToastActionCode::Dismiss)));
+        });
+    }));
+
+    //! [WHEN] An automatic check runs
+    m_scenario->checkForUpdate(/*manual*/ false);
+    pump();
+}
+
+TEST_F(AppUpdateScenarioTests, ManualCheck_MajorUpgrade_DownloadsAndOpensInstallerWithoutQuitting)
+{
+    //! [GIVEN] A new major version is available
+    ReleaseInfo info;
+    info.version = "5.0.0";
+    m_lastCheckResult = RetVal<ReleaseInfo>::make_ok(info);
+
+    EXPECT_CALL(*m_service, checkForUpdate())
+    .WillOnce(checkForUpdateResolves(m_lastCheckResult));
+    ON_CALL(*m_service, downloadedReleasePath())
+    .WillByDefault(Return(PACKAGE));
+
+    //! [THEN] The release info opens in side-by-side mode and the user chooses to download
+    EXPECT_CALL(*m_interactive, open(IsReleaseInfoDialog()))
+    .WillOnce(releaseInfoDialog(/*readyToInstall*/ false, "install", std::nullopt, "5.0.0", /*sideBySide*/ true));
+
+    EXPECT_CALL(*m_interactive, open(IsDownloadDialog()))
+    .WillOnce(downloaded());
+
+    //! [THEN] The app does not ask to restart, does not record installingReleaseVersion, and does not quit
+    EXPECT_CALL(*m_interactive, info(_, _, _, _, _, _))
+    .Times(0);
+    EXPECT_CALL(*m_configuration, setInstallingReleaseVersion(_))
+    .Times(0);
+    EXPECT_CALL(*m_commandDispatcher, dispatch(IsAppQuit(), _))
+    .Times(0);
+
+    //! [THEN] The downloaded installer is opened/revealed directly
+#if defined(Q_OS_LINUX)
+    EXPECT_CALL(*m_platformInteractive, revealInFileBrowser(PACKAGE))
+    .WillOnce(Return(make_ok()));
+#else
+    EXPECT_CALL(*m_platformInteractive, openUrl(QUrl::fromLocalFile(PACKAGE.toQString())))
+    .WillOnce(Return(make_ok()));
+#endif
+
+    //! [WHEN] The user checks for updates manually
+    m_scenario->checkForUpdate(/*manual*/ true);
+    pump();
+}
+
+TEST_F(AppUpdateScenarioTests, AutoCheck_MajorUpgrade_AllowedByConfig_DownloadsInBackground)
+{
+    //! [GIVEN] A new major version is available and the app allows in-place major upgrades
+    ReleaseInfo info;
+    info.version = "5.0.0";
+    m_lastCheckResult = RetVal<ReleaseInfo>::make_ok(info);
+
+    ON_CALL(*m_configuration, allowInPlaceMajorUpgrade())
+    .WillByDefault(Return(true));
+    ON_CALL(*m_networkInformation, isMetered())
+    .WillByDefault(Return(false));
+
+    EXPECT_CALL(*m_service, checkForUpdate())
+    .WillOnce(checkForUpdateResolves(m_lastCheckResult));
+
+    //! [THEN] Background download starts as usual
+    EXPECT_CALL(*m_service, downloadRelease())
+    .WillOnce(Return(RetVal<Progress>::make_ok(m_downloadProgress)));
+
+    //! [WHEN] An automatic check runs
+    m_scenario->checkForUpdate(/*manual*/ false);
     pump();
 }

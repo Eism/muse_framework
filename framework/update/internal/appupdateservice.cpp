@@ -641,13 +641,37 @@ QJsonObject AppUpdateService::resolveReleaseAsset(const QJsonObject& release) co
     return QJsonObject();
 }
 
+bool AppUpdateService::isMajorUpgrade(const ReleaseInfo& info) const
+{
+    if (!info.isValid()) {
+        return false;
+    }
+
+    const Version current(application()->fullVersion());
+    const Version update(info.version);
+    return !current.isNull() && !update.isNull() && update.major() != current.major();
+}
+
 bool AppUpdateService::canAutoInstall() const
 {
-    return updateInstaller()->isInPlaceUpdateSupported();
+    if (!updateInstaller()->isInPlaceUpdateSupported()) {
+        return false;
+    }
+
+    if (m_lastCheckResult.ret && isMajorUpgrade(m_lastCheckResult.val) && !configuration()->allowInPlaceMajorUpgrade()) {
+        return false;
+    }
+
+    return true;
 }
 
 Ret AppUpdateService::installUpdate()
 {
+    if (!canAutoInstall()) {
+        LOGE() << "in-place update is not supported for this release";
+        return make_ret(Ret::Code::NotSupported);
+    }
+
     const io::path_t preparedPath = preparedUpdatePath();
     if (preparedPath.empty()) {
         LOGE() << "the update is not ready to install";

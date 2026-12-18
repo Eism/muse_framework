@@ -72,6 +72,11 @@ void UpdateConfiguration::setAllowUpdateOnPreRelease(bool allow)
     settings()->setSharedValue(ALLOW_UPDATE_ON_PRERELEASE, Val(allow));
 }
 
+bool UpdateConfiguration::allowInPlaceMajorUpgrade() const
+{
+    return m_config.value("allow_in_place_major_upgrade", Val(false)).toBool();
+}
+
 bool UpdateConfiguration::needCheckForUpdate() const
 {
     return settings()->value(CHECK_FOR_UPDATE_KEY).toBool();

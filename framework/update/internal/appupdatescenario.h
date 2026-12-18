@@ -27,6 +27,7 @@
 #include "modularity/ioc.h"
 
 #include "interactive/iinteractive.h"
+#include "interactive/iplatforminteractive.h"
 #include "rcommand/icommanddispatcher.h"
 #include "multiwindows/imultiwindowsprovider.h"
 #include "network/inetworkinformation.h"
@@ -39,6 +40,7 @@ namespace muse::update {
 class AppUpdateScenario : public IAppUpdateScenario, public Contextable, public async::Asyncable
 {
     GlobalInject<IApplication> application;
+    GlobalInject<IPlatformInteractive> platformInteractive;
     GlobalInject<mi::IMultiWindowsProvider> multiwindowsProvider;
     GlobalInject<IUpdateConfiguration> configuration;
     GlobalInject<network::INetworkInformation> networkInformation;
@@ -78,7 +80,9 @@ private:
     muse::async::Promise<Ret> completeInstall(bool confirmRestart);
     muse::async::Promise<Ret> askToCloseAppAndCompleteInstall();
     void closeAppAndCompleteInstall();
+    void openSideBySideInstaller();
 
+    bool isSideBySideMajorUpgrade(const ReleaseInfo& info) const;
     bool shouldIgnoreUpdate(const ReleaseInfo& info) const;
     void skipRelease(const std::string& version);
     void unskipRelease(const std::string& version);
