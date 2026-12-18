@@ -31,6 +31,7 @@
 #include <unistd.h>
 
 #include <spawn.h>
+#include <sys/wait.h>
 
 extern char** environ;
 
@@ -101,8 +102,25 @@ bool verifyInstall(const std::string& path, const std::string& /*team*/, const s
     return hasAppImageHeader(path);
 }
 
-void postSwap(const std::string& /*path*/)
+void postSwap(const std::string& path, const std::string& postSwapArg)
 {
+    if (postSwapArg.empty()) {
+        return;
+    }
+
+    ::chmod(path.c_str(), 0755);
+
+    char* const argv[] = {
+        const_cast<char*>(path.c_str()),
+        const_cast<char*>(postSwapArg.c_str()),
+        nullptr
+    };
+
+    pid_t pid = 0;
+    if (posix_spawn(&pid, path.c_str(), nullptr, nullptr, argv, environ) == 0) {
+        int status = 0;
+        waitpid(pid, &status, 0);
+    }
 }
 
 bool relaunch(const std::string& path)

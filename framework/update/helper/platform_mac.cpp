@@ -113,7 +113,7 @@ bool verifyInstall(const std::string& path, const std::string& team, const std::
     return runDetachedAndWait("/usr/bin/codesign", argv) == 0;
 }
 
-void postSwap(const std::string& path)
+void postSwap(const std::string& path, const std::string& /*postSwapArg*/)
 {
     //! NOTE: RENAME_SWAP preserves timestamps and does not notify
     //! LaunchServices, so Finder, Spotlight and the Dock may keep serving a

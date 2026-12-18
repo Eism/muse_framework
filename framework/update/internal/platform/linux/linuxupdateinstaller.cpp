@@ -26,10 +26,12 @@
 
 #include <QByteArray>
 #include <QCoreApplication>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
 #include <QStringList>
+#include <QTextStream>
 
 #include "../../../updateerrors.h"
 
@@ -78,6 +80,88 @@ bool isAppImageFile(const QString& path)
 bool isWritable(const QString& path)
 {
     return ::access(path.toUtf8().constData(), W_OK) == 0;
+}
+
+//! Extract the executable path from a `.desktop` `Exec=` value (everything
+//! before the first unquoted whitespace, stripping surrounding quotes).
+QString desktopExecTarget(const QString& execValue)
+{
+    const QString trimmed = execValue.trimmed();
+    if (trimmed.isEmpty()) {
+        return QString();
+    }
+
+    if (trimmed.startsWith('"')) {
+        const int endQuote = trimmed.indexOf('"', 1);
+        return endQuote > 1 ? trimmed.mid(1, endQuote - 1) : QString();
+    }
+
+    int end = 0;
+    while (end < trimmed.size() && !trimmed.at(end).isSpace()) {
+        ++end;
+    }
+
+    return trimmed.left(end);
+}
+
+//! Whether `appImagePath` is integrated into `~/.local/share/applications` via
+//! `portable-utils` (and not via an external tool like AppImageLauncher).
+bool hasPortableUtilsDesktopIntegration(const QString& appImagePath)
+{
+    if (!QFileInfo::exists(QCoreApplication::applicationDirPath() + "/portable-utils")) {
+        return false;
+    }
+
+    const QString appsDirPath = QDir::homePath() + "/.local/share/applications";
+    const QDir appsDir(appsDirPath);
+    if (!appsDir.exists()) {
+        return false;
+    }
+
+    const QString canonicalTarget = QFileInfo(appImagePath).canonicalFilePath();
+    const QStringList entries = appsDir.entryList({ "*.desktop" }, QDir::Files);
+    for (const QString& entry : entries) {
+        if (entry.startsWith("appimagekit_")) {
+            continue;
+        }
+
+        const QString filePath = appsDir.filePath(entry);
+        if (!isWritable(filePath)) {
+            continue;
+        }
+
+        QFile file(filePath);
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            continue;
+        }
+
+        QTextStream in(&file);
+        while (!in.atEnd()) {
+            const QString line = in.readLine().trimmed();
+            if (!line.startsWith("Exec=")) {
+                continue;
+            }
+
+            const QString execValue = line.mid(5).trimmed();
+            if (execValue.startsWith(appImagePath)
+                && (execValue.size() == appImagePath.size() || execValue.at(appImagePath.size()).isSpace())) {
+                return true;
+            }
+
+            const QString execTarget = desktopExecTarget(execValue);
+            if (execTarget.isEmpty()) {
+                break;
+            }
+
+            if (execTarget == appImagePath || execTarget == canonicalTarget
+                || QFileInfo(execTarget).canonicalFilePath() == canonicalTarget) {
+                return true;
+            }
+            break;
+        }
+    }
+
+    return false;
 }
 }
 
@@ -186,15 +270,20 @@ Ret LinuxUpdateInstaller::finalizeUpdate(const muse::io::path_t& preparedPath, c
     QFile::setPermissions(helperRun, permissions);
 
     // 2. Spawn the detached helper. It waits for us to quit, replaces the
-    //    AppImage and relaunches it.
+    //    AppImage, refreshes desktop resources if integrated via portable-utils,
+    //    and relaunches it.
     const QString logPath = configuration()->helperLogPath().toQString();
-    const QStringList args = {
+    QStringList args = {
         "--wait-pid", QString::number(QCoreApplication::applicationPid()),
         "--src", package,
         "--dst", appImagePath,
         "--relaunch", appImagePath,
         "--log", logPath
     };
+
+    if (hasPortableUtilsDesktopIntegration(appImagePath)) {
+        args << "--post-swap-arg" << "refresh-resources";
+    }
 
     if (!QProcess::startDetached(helperRun, args)) {
         LOGE() << "failed to start update helper";

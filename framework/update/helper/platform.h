@@ -36,7 +36,9 @@ bool waitForProcessExit(long long pid, int timeoutMs);
 bool verifyInstall(const std::string& path, const std::string& team, const std::string& bundleId);
 
 //! Refresh OS caches/integration for the newly swapped-in install at `path`.
-void postSwap(const std::string& path);
+//! On Linux, when `postSwapArg` is non-empty, runs `<path> <postSwapArg>`
+//! before relaunching (e.g. `refresh-resources` for portable-utils integration).
+void postSwap(const std::string& path, const std::string& postSwapArg);
 
 //! Launch the updated application. `path` is an .app bundle on macOS,
 //! an executable on Linux.

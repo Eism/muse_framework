@@ -52,8 +52,9 @@ struct Args {
     std::string src;      // freshly unpacked new install (dir or bundle)
     std::string dst;      // current install location to be replaced
     std::string relaunch; // path to launch after a successful swap
-    std::string team;     // signing team the staged install must match (macOS)
-    std::string bundleId; // CFBundleIdentifier the staged install must match (macOS)
+    std::string team;        // signing team the staged install must match (macOS)
+    std::string bundleId;    // CFBundleIdentifier the staged install must match (macOS)
+    std::string postSwapArg; // optional subcommand to invoke on dst after swap (Linux)
     std::string logPath;
 };
 
@@ -87,6 +88,7 @@ Args parseArgs(int argc, char** argv)
     a.relaunch = kv.count("--relaunch") ? kv["--relaunch"] : std::string();
     a.team = kv.count("--team") ? kv["--team"] : std::string();
     a.bundleId = kv.count("--bundle-id") ? kv["--bundle-id"] : std::string();
+    a.postSwapArg = kv.count("--post-swap-arg") ? kv["--post-swap-arg"] : std::string();
     a.logPath = kv.count("--log") ? kv["--log"] : std::string();
     return a;
 }
@@ -163,6 +165,9 @@ int swapper::run(int argc, char** argv)
     logLine("  relaunch=" + args.relaunch);
     logLine("  team=" + args.team);
     logLine("  bundle-id=" + args.bundleId);
+    if (!args.postSwapArg.empty()) {
+        logLine("  post-swap-arg=" + args.postSwapArg);
+    }
     logLine("  wait-pid=" + std::to_string(args.waitPid));
 
     if (args.src.empty() || args.dst.empty()) {
@@ -256,7 +261,7 @@ int swapper::run(int argc, char** argv)
     }
 
     // 5. Refresh OS caches/integration for the updated install before launch.
-    platform::postSwap(dst.string());
+    platform::postSwap(dst.string(), args.postSwapArg);
 
     // 6. Relaunch the updated application.
     const std::string relaunchTarget = args.relaunch.empty() ? dst.string() : args.relaunch;
