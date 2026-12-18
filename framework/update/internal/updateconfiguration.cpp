@@ -21,6 +21,8 @@
  */
 #include "updateconfiguration.h"
 
+#include "muse_framework_config.h"
+
 #include "global/configreader.h"
 
 #include "settings.h"
@@ -47,7 +49,7 @@ void UpdateConfiguration::init()
     });
 
     bool allowUpdateOnPreRelease = false;
-#ifdef MUSESCORE_ALLOW_UPDATE_ON_PRERELEASE
+#if defined(MUSE_APP_ALLOW_UPDATE_ON_PRERELEASE) || defined(MUSESCORE_ALLOW_UPDATE_ON_PRERELEASE)
     allowUpdateOnPreRelease = true;
 #else
     allowUpdateOnPreRelease = false;
