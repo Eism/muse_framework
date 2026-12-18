@@ -283,6 +283,14 @@ Promise<Ret> AppUpdateScenario::askToRetryOnNotEnoughDiskSpace(const Ret& error,
 
 Promise<Ret> AppUpdateScenario::downloadRelease(bool confirmRestart)
 {
+    const RetVal<ReleaseInfo>& checkResult = service()->lastCheckResult();
+    if (checkResult.ret && isSideBySideMajorUpgrade(checkResult.val) && checkResult.val.fileName.empty()) {
+        openSideBySideInstaller();
+        return async::make_promise<Ret>([](auto resolve, auto) {
+            return resolve(muse::make_ok());
+        });
+    }
+
     if (service()->isReleaseReadyToInstall()) {
         return completeInstall(confirmRestart);
     }
@@ -375,7 +383,11 @@ void AppUpdateScenario::openSideBySideInstaller()
 {
     const io::path_t packagePath = service()->downloadedReleasePath();
     if (packagePath.empty()) {
-        platformInteractive()->openUrl(configuration()->appWebSiteUrl());
+        const RetVal<ReleaseInfo>& checkResult = service()->lastCheckResult();
+        const std::string fallbackUrl = (checkResult.ret && !checkResult.val.infoUrl.empty())
+                                        ? checkResult.val.infoUrl
+                                        : configuration()->appWebSiteUrl();
+        platformInteractive()->openUrl(fallbackUrl);
         return;
     }
 

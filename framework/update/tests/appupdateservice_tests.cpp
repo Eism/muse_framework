@@ -147,6 +147,23 @@ public:
         return "\"assets\": [" + assets.join(",") + "]";
     }
 
+    void makeRawReleaseInfo(const QString& json)
+    {
+        std::string checkForAppUpdateUrl = "checkForAppUpdateUrl";
+        EXPECT_CALL(*m_configuration, checkForAppUpdateUrl())
+        .WillOnce(Return(checkForAppUpdateUrl));
+
+        EXPECT_CALL(*m_networkManager, get(QUrl(QString::fromStdString(checkForAppUpdateUrl)), _, _))
+        .WillOnce(testing::Invoke(
+                      [this, json](const QUrl&, IncomingDevicePtr buf, const RequestHeaders&) {
+            buf->open(muse::network::IncomingDevice::WriteOnly);
+            buf->write(json.toUtf8());
+            buf->close();
+
+            return muse::RetVal<Progress>::make_ok(m_getReleaseInfoProgress);
+        }));
+    }
+
     void makeReleaseInfo(const QString& assets)
     {
         std::string checkForAppUpdateUrl = "checkForAppUpdateUrl";
@@ -1321,4 +1338,171 @@ TEST_F(AppUpdateServiceTests, DownloadRelease_MajorUpgrade_DownloadsToDownloadsD
     EXPECT_CALL(*m_updateInstaller, finalizeUpdate(_, _))
     .Times(0);
     EXPECT_EQ(m_service->installUpdate().code(), static_cast<int>(Ret::Code::NotSupported));
+}
+
+TEST_F(AppUpdateServiceTests, CheckForUpdate_MajorUpgradeField_CurrentUpToDate_ReturnsMajorUpgrade)
+{
+    //! [GIVEN] Running 4.8.1 and the 4.x feed's latest is 4.8.1 with a majorUpgrade announcement for 5.0.0
+    ON_CALL(*m_application, fullVersion())
+    .WillByDefault(Return(Version("4.8.1")));
+    ON_CALL(*m_systemInfoMock, productType())
+    .WillByDefault(Return(ISystemInfo::ProductType::MacOS));
+    ON_CALL(*m_systemInfoMock, cpuArchitecture())
+    .WillByDefault(Return(ISystemInfo::CpuArchitecture::Arm64));
+    ON_CALL(*m_updateInstaller, isInPlaceUpdateSupported())
+    .WillByDefault(Return(true));
+
+    makeRawReleaseInfo(R"({
+        "tag_name": "v4.8.1",
+        "bodyMarkdown": "4.8.1 notes",
+        "assets": [
+            { "name": "MuseScore-4.8.1-arm64.dmg", "browser_download_url": "https://example.com/4.8.1.dmg", "size": 100 }
+        ],
+        "majorUpgrade": {
+            "tag_name": "v5.0.0",
+            "bodyMarkdown": "5.0.0 notes",
+            "html_url": "https://musescore.org/en/5.0",
+            "assets": [
+                { "name": "MuseScore-Studio-5.0.0-arm64.dmg", "browser_download_url": "https://example.com/5.0.0.dmg", "size": 200 }
+            ]
+        }
+    })");
+
+    //! [THEN] Previous release notes for the 4.x stream are not fetched for the 5.0.0 announcement
+    EXPECT_CALL(*m_configuration, previousAppReleasesNotesUrl())
+    .Times(0);
+
+    //! [WHEN] Checking for update
+    RetVal<ReleaseInfo> res = checkForUpdate();
+
+    //! [THEN] The 5.0.0 major upgrade announcement is returned and in-place install is disabled
+    ASSERT_TRUE(res.ret);
+    EXPECT_EQ(res.val.version, "5.0.0");
+    EXPECT_EQ(res.val.fileName, "MuseScore-Studio-5.0.0-arm64.dmg");
+    EXPECT_EQ(res.val.fileUrl, "https://example.com/5.0.0.dmg");
+    EXPECT_EQ(res.val.infoUrl, "https://musescore.org/en/5.0");
+    EXPECT_EQ(res.val.notes, "5.0.0 notes");
+    EXPECT_FALSE(m_service->canAutoInstall());
+}
+
+TEST_F(AppUpdateServiceTests, CheckForUpdate_MajorUpgradeField_MinorUpdateAvailable_PrefersMinorUpdate)
+{
+    //! [GIVEN] Running 4.8.0 and the 4.x feed has both 4.8.1 and a majorUpgrade 5.0.0
+    ON_CALL(*m_application, fullVersion())
+    .WillByDefault(Return(Version("4.8.0")));
+    ON_CALL(*m_systemInfoMock, productType())
+    .WillByDefault(Return(ISystemInfo::ProductType::MacOS));
+    ON_CALL(*m_systemInfoMock, cpuArchitecture())
+    .WillByDefault(Return(ISystemInfo::CpuArchitecture::Arm64));
+
+    makeRawReleaseInfo(R"({
+        "tag_name": "v4.8.1",
+        "bodyMarkdown": "4.8.1 notes",
+        "assets": [
+            { "name": "MuseScore-4.8.1-arm64.dmg", "browser_download_url": "https://example.com/4.8.1.dmg", "size": 100 }
+        ],
+        "majorUpgrade": {
+            "tag_name": "v5.0.0",
+            "bodyMarkdown": "5.0.0 notes",
+            "assets": [
+                { "name": "MuseScore-Studio-5.0.0-arm64.dmg", "browser_download_url": "https://example.com/5.0.0.dmg", "size": 200 }
+            ]
+        }
+    })");
+    makePreviousReleasesNotes();
+
+    //! [WHEN] Checking for update
+    RetVal<ReleaseInfo> res = checkForUpdate();
+
+    //! [THEN] The in-line 4.8.1 update takes priority over the side-by-side 5.0.0 announcement
+    ASSERT_TRUE(res.ret);
+    EXPECT_EQ(res.val.version, "4.8.1");
+    EXPECT_EQ(res.val.fileName, "MuseScore-4.8.1-arm64.dmg");
+}
+
+TEST_F(AppUpdateServiceTests, CheckForUpdate_MajorUpgradeField_WithoutAsset_UsesInfoUrl)
+{
+    //! [GIVEN] Running 4.8.1 and majorUpgrade has no direct platform asset, only html_url
+    ON_CALL(*m_application, fullVersion())
+    .WillByDefault(Return(Version("4.8.1")));
+    ON_CALL(*m_systemInfoMock, productType())
+    .WillByDefault(Return(ISystemInfo::ProductType::MacOS));
+    ON_CALL(*m_systemInfoMock, cpuArchitecture())
+    .WillByDefault(Return(ISystemInfo::CpuArchitecture::Arm64));
+    ON_CALL(*m_updateInstaller, isInPlaceUpdateSupported())
+    .WillByDefault(Return(true));
+    ON_CALL(*m_configuration, allowInPlaceMajorUpgrade())
+    .WillByDefault(Return(true));
+
+    makeRawReleaseInfo(R"({
+        "tag_name": "v4.8.1",
+        "assets": [
+            { "name": "MuseScore-4.8.1-arm64.dmg", "browser_download_url": "https://example.com/4.8.1.dmg" }
+        ],
+        "majorUpgrade": {
+            "tag_name": "v5.0.0",
+            "bodyMarkdown": "5.0.0 notes",
+            "html_url": "https://musescore.org/download"
+        }
+    })");
+
+    //! [WHEN] Checking for update
+    RetVal<ReleaseInfo> res = checkForUpdate();
+
+    //! [THEN] ReleaseInfo is returned with infoUrl and empty fileName, and cannot auto-install
+    ASSERT_TRUE(res.ret);
+    EXPECT_EQ(res.val.version, "5.0.0");
+    EXPECT_TRUE(res.val.fileName.empty());
+    EXPECT_EQ(res.val.infoUrl, "https://musescore.org/download");
+    EXPECT_FALSE(m_service->canAutoInstall());
+}
+
+TEST_F(AppUpdateServiceTests, CheckForUpdate_MajorUpgradeField_PreReleaseDisallowed_Ignored)
+{
+    //! [GIVEN] Running 4.8.1 and majorUpgrade is a pre-release while pre-releases are disallowed
+    ON_CALL(*m_application, fullVersion())
+    .WillByDefault(Return(Version("4.8.1")));
+    ON_CALL(*m_systemInfoMock, productType())
+    .WillByDefault(Return(ISystemInfo::ProductType::MacOS));
+    ON_CALL(*m_systemInfoMock, cpuArchitecture())
+    .WillByDefault(Return(ISystemInfo::CpuArchitecture::Arm64));
+    ON_CALL(*m_configuration, allowUpdateOnPreRelease())
+    .WillByDefault(Return(false));
+
+    makeRawReleaseInfo(R"({
+        "tag_name": "v4.8.1",
+        "assets": [
+            { "name": "MuseScore-4.8.1-arm64.dmg", "browser_download_url": "https://example.com/4.8.1.dmg" }
+        ],
+        "majorUpgrade": {
+            "tag_name": "v5.0.0-beta.1",
+            "html_url": "https://musescore.org/beta"
+        }
+    })");
+
+    EXPECT_EQ(checkForUpdate().ret.code(), static_cast<int>(Err::NoUpdate));
+}
+
+TEST_F(AppUpdateServiceTests, CheckForUpdate_MajorUpgradeField_SameMajor_Ignored)
+{
+    //! [GIVEN] Running 4.8.1 and majorUpgrade has the same major version (misconfigured feed)
+    ON_CALL(*m_application, fullVersion())
+    .WillByDefault(Return(Version("4.8.1")));
+    ON_CALL(*m_systemInfoMock, productType())
+    .WillByDefault(Return(ISystemInfo::ProductType::MacOS));
+    ON_CALL(*m_systemInfoMock, cpuArchitecture())
+    .WillByDefault(Return(ISystemInfo::CpuArchitecture::Arm64));
+
+    makeRawReleaseInfo(R"({
+        "tag_name": "v4.8.1",
+        "assets": [
+            { "name": "MuseScore-4.8.1-arm64.dmg", "browser_download_url": "https://example.com/4.8.1.dmg" }
+        ],
+        "majorUpgrade": {
+            "tag_name": "v4.9.0",
+            "html_url": "https://musescore.org/4.9"
+        }
+    })");
+
+    EXPECT_EQ(checkForUpdate().ret.code(), static_cast<int>(Err::NoUpdate));
 }

@@ -207,41 +207,73 @@ Promise<RetVal<ReleaseInfo> > AppUpdateService::checkForUpdate()
             QByteArray json = buff->data();
             RetVal<ReleaseInfo> releaseInfo = parseRelease(json);
 
+            const Version current(application()->fullVersion());
+            const bool allowUpdateOnPreRelease = configuration()->allowUpdateOnPreRelease();
+
+            auto isEligible = [&](const ReleaseInfo& info) -> bool {
+                if (!info.isValid()) {
+                    return false;
+                }
+
+                const Version update(info.version);
+                if (update.isNull()) {
+                    return false;
+                }
+
+                if (!allowUpdateOnPreRelease && update.preRelease()) {
+                    return false;
+                }
+
+                return !(update <= current);
+            };
+
+            auto tryMajorUpgradeAnnouncement = [&]() -> bool {
+                RetVal<ReleaseInfo> majorInfo = parseMajorUpgrade(json);
+                if (!majorInfo.ret || !isEligible(majorInfo.val)) {
+                    return false;
+                }
+
+                const Version majorVersion(majorInfo.val.version);
+                if (current.isNull() || majorVersion.major() <= current.major()) {
+                    return false;
+                }
+
+                m_lastCheckResult = majorInfo;
+                cleanupStalePackages(majorInfo.val.fileName);
+                (void)resolve(m_lastCheckResult);
+                return true;
+            };
+
             if (!releaseInfo.ret) {
+                if (tryMajorUpgradeAnnouncement()) {
+                    return;
+                }
+
                 m_lastCheckResult.ret = releaseInfo.ret;
                 (void)resolve(m_lastCheckResult);
                 return;
             }
 
-            Version current(application()->fullVersion());
-            Version update(releaseInfo.val.version);
+            if (isEligible(releaseInfo.val)) {
+                m_lastCheckResult = releaseInfo;
 
-            bool allowUpdateOnPreRelease = configuration()->allowUpdateOnPreRelease();
-            bool isPreRelease = update.preRelease();
+                //! NOTE: Keep an already-downloaded package for this release; drop stale ones.
+                cleanupStalePackages(releaseInfo.val.fileName);
 
-            if (!allowUpdateOnPreRelease && isPreRelease) {
-                cleanupStalePackages(/*keepFileName*/ std::string());
-                m_lastCheckResult.ret = make_ret(Err::NoUpdate);
-                (void)resolve(m_lastCheckResult);
+                downloadPreviousReleasesNotes(Version(releaseInfo.val.version), [this, resolve](const PrevReleasesNotesList& notes) {
+                    m_lastCheckResult.val.previousReleasesNotes = notes;
+                    (void)resolve(m_lastCheckResult);
+                });
                 return;
             }
 
-            if (update <= current) {
-                cleanupStalePackages(/*keepFileName*/ std::string());
-                m_lastCheckResult.ret = make_ret(Err::NoUpdate);
-                (void)resolve(m_lastCheckResult);
+            if (tryMajorUpgradeAnnouncement()) {
                 return;
             }
 
-            m_lastCheckResult = releaseInfo;
-
-            //! NOTE: Keep an already-downloaded package for this release; drop stale ones.
-            cleanupStalePackages(releaseInfo.val.fileName);
-
-            downloadPreviousReleasesNotes(update, [this, resolve](const PrevReleasesNotesList& notes) {
-                m_lastCheckResult.val.previousReleasesNotes = notes;
-                (void)resolve(m_lastCheckResult);
-            });
+            cleanupStalePackages(/*keepFileName*/ std::string());
+            m_lastCheckResult.ret = make_ret(Err::NoUpdate);
+            (void)resolve(m_lastCheckResult);
         });
 
         return Promise<RetVal<ReleaseInfo> >::dummy_result();
@@ -573,9 +605,29 @@ RetVal<ReleaseInfo> AppUpdateService::parseRelease(const QByteArray& json) const
         return make_ret(Err::ReleaseInfoParseError, err.errorString().toStdString());
     }
 
-    QJsonObject release = jsonDoc.object();
+    return parseReleaseObject(jsonDoc.object(), /*requireAsset*/ true);
+}
+
+RetVal<ReleaseInfo> AppUpdateService::parseMajorUpgrade(const QByteArray& json) const
+{
+    QJsonParseError err;
+    QJsonDocument jsonDoc = QJsonDocument::fromJson(json, &err);
+    if (err.error != QJsonParseError::NoError || !jsonDoc.isObject()) {
+        return make_ret(Err::NoUpdate);
+    }
+
+    const QJsonValue majorVal = jsonDoc.object().value("majorUpgrade");
+    if (!majorVal.isObject()) {
+        return make_ret(Err::NoUpdate);
+    }
+
+    return parseReleaseObject(majorVal.toObject(), /*requireAsset*/ false);
+}
+
+RetVal<ReleaseInfo> AppUpdateService::parseReleaseObject(const QJsonObject& release, bool requireAsset) const
+{
     QJsonObject assetObj = resolveReleaseAsset(release);
-    if (assetObj.empty()) {
+    if (assetObj.empty() && requireAsset) {
         return make_ret(Err::ReleaseInfoParseError, "No release asset");
     }
 
@@ -587,9 +639,17 @@ RetVal<ReleaseInfo> AppUpdateService::parseRelease(const QByteArray& json) const
 
     RetVal<ReleaseInfo> result;
     result.ret = muse::make_ok();
-    result.val.fileName = assetObj.value("name").toString().toStdString();
-    result.val.fileUrl = assetObj.value("browser_download_url").toString().toStdString();
-    result.val.fileSize = static_cast<uint64_t>(std::max<qint64>(assetObj.value("size").toInteger(), 0));
+    if (!assetObj.empty()) {
+        result.val.fileName = assetObj.value("name").toString().toStdString();
+        result.val.fileUrl = assetObj.value("browser_download_url").toString().toStdString();
+        result.val.fileSize = static_cast<uint64_t>(std::max<qint64>(assetObj.value("size").toInteger(), 0));
+    }
+
+    QString infoUrl = release.value("download_url").toString();
+    if (infoUrl.isEmpty()) {
+        infoUrl = release.value("html_url").toString();
+    }
+    result.val.infoUrl = infoUrl.toStdString();
     result.val.version = version.toStdString();
     result.val.notes = release.value("bodyMarkdown").toString().toStdString();
 
@@ -655,6 +715,10 @@ bool AppUpdateService::isMajorUpgrade(const ReleaseInfo& info) const
 bool AppUpdateService::canAutoInstall() const
 {
     if (!updateInstaller()->isInPlaceUpdateSupported()) {
+        return false;
+    }
+
+    if (m_lastCheckResult.ret && m_lastCheckResult.val.isValid() && m_lastCheckResult.val.fileName.empty()) {
         return false;
     }
 

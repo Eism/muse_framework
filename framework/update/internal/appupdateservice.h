@@ -80,6 +80,8 @@ private:
     Ret writeUpdateRequestHistory(const io::path_t& path, const UpdateRequestHistory& updateRequestHistory);
 
     RetVal<ReleaseInfo> parseRelease(const QByteArray& json) const;
+    RetVal<ReleaseInfo> parseMajorUpgrade(const QByteArray& json) const;
+    RetVal<ReleaseInfo> parseReleaseObject(const QJsonObject& release, bool requireAsset = true) const;
 
     enum class DiskSpaceFor {
         Download,   //!< package (minus already downloaded bytes) + unpack room if auto-install

@@ -1205,6 +1205,8 @@ TEST_F(AppUpdateScenarioTests, ManualCheck_MajorUpgrade_DownloadsAndOpensInstall
     //! [GIVEN] A new major version is available
     ReleaseInfo info;
     info.version = "5.0.0";
+    info.fileName = "MuseScore-Studio-5.0.0.dmg";
+    info.fileUrl = "https://example.com/MuseScore-Studio-5.0.0.dmg";
     m_lastCheckResult = RetVal<ReleaseInfo>::make_ok(info);
 
     EXPECT_CALL(*m_service, checkForUpdate())
@@ -1262,5 +1264,33 @@ TEST_F(AppUpdateScenarioTests, AutoCheck_MajorUpgrade_AllowedByConfig_DownloadsI
 
     //! [WHEN] An automatic check runs
     m_scenario->checkForUpdate(/*manual*/ false);
+    pump();
+}
+
+TEST_F(AppUpdateScenarioTests, ManualCheck_MajorUpgradeWithoutAsset_OpensInfoUrlDirectly)
+{
+    //! [GIVEN] A major upgrade announcement without a direct package asset, only infoUrl
+    ReleaseInfo info;
+    info.version = "5.0.0";
+    info.infoUrl = "https://musescore.org/download";
+    m_lastCheckResult = RetVal<ReleaseInfo>::make_ok(info);
+
+    EXPECT_CALL(*m_service, checkForUpdate())
+    .WillOnce(checkForUpdateResolves(m_lastCheckResult));
+    ON_CALL(*m_service, downloadedReleasePath())
+    .WillByDefault(Return(io::path_t()));
+
+    //! [THEN] The release info opens in side-by-side mode and clicking Download opens infoUrl directly
+    EXPECT_CALL(*m_interactive, open(IsReleaseInfoDialog()))
+    .WillOnce(releaseInfoDialog(/*readyToInstall*/ false, "install", std::nullopt, "5.0.0", /*sideBySide*/ true));
+    EXPECT_CALL(*m_interactive, open(IsDownloadDialog()))
+    .Times(0);
+    EXPECT_CALL(*m_platformInteractive, openUrl(std::string("https://musescore.org/download")))
+    .WillOnce(Return(make_ok()));
+    EXPECT_CALL(*m_commandDispatcher, dispatch(IsAppQuit(), _))
+    .Times(0);
+
+    //! [WHEN] The user checks for updates manually
+    m_scenario->checkForUpdate(/*manual*/ true);
     pump();
 }
