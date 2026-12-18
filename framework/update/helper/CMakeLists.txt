@@ -82,7 +82,7 @@ if (OS_IS_WIN)
         ole32     # CoInitializeEx, CoCreateInstance
         oleaut32  # SysAllocString, VariantInit
         advapi32  # registry, security descriptors, DuplicateTokenEx, CreateProcessAsUserW
-        shell32   # CommandLineToArgvW
+        shell32   # CommandLineToArgvW, SHChangeNotify
         wintrust  # WinVerifyTrust and the WTHelper* signer accessors
         crypt32   # CertGetNameStringW, CryptEncodeObjectEx, CryptHashCertificate2
         version   # GetFileVersionInfoW, for the version of an "exe" package

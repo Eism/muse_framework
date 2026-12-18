@@ -21,6 +21,7 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <taskschd.h>
 #include <aclapi.h>
 #include <sddl.h>
@@ -1615,9 +1616,18 @@ int applyRun(const std::wstring& appId)
     //    comes back up.
     ui.stop();
 
-    // 8. Bring the application back, as the user rather than as us.
-    if (!startInUserSession(appPath, std::wstring(), sessionId)) {
-        logLine(L"apply-run: failed to relaunch " + appPath);
+    // 8. Refresh the user's shell icon cache so updated icons or shortcuts take
+    //    effect immediately. SHChangeNotify only reaches the calling session,
+    //    so run it inside the user's session rather than session 0.
+    startInUserSession(modulePath(), L"--refresh-shell", sessionId);
+
+    // 9. Bring the application back, as the user rather than as us. Re-read
+    //    AppPath after installation in case the installer renamed the
+    //    executable while keeping the same appId and UpgradeCode.
+    const std::wstring updatedAppPath = regReadString(shared::registryKeyPath(appId), shared::REG_VALUE_APP_PATH);
+    const std::wstring relaunchPath = !updatedAppPath.empty() ? updatedAppPath : appPath;
+    if (!startInUserSession(relaunchPath, std::wstring(), sessionId)) {
+        logLine(L"apply-run: failed to relaunch " + relaunchPath);
         // The update itself succeeded; the user can start the application manually.
     }
 
@@ -1673,6 +1683,11 @@ int runCommandLine()
     //! writing to a log only SYSTEM can open.
     if (parsed.count(L"--ui") > 0) {
         return updateui::run(valueOf(parsed, L"--pipe"));
+    }
+
+    if (parsed.count(L"--refresh-shell") > 0) {
+        ::SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+        return 0;
     }
 
     const bool isRegister = parsed.count(L"--register-task") > 0;

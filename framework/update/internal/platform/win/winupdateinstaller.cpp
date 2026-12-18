@@ -35,6 +35,8 @@
 
 #include "winupdateshared.h"
 
+#include "muse_framework_config.h"
+
 #include "../../../updateerrors.h"
 
 #include "log.h"
@@ -169,6 +171,13 @@ bool isRegisteredForThisInstall(const std::wstring& appId)
 
 std::wstring WinUpdateInstaller::appId() const
 {
+#ifdef MUSE_APP_UPDATE_ID
+    const std::string configuredId(MUSE_APP_UPDATE_ID);
+    if (!configuredId.empty()) {
+        return win::utf8ToWide(configuredId);
+    }
+#endif
+
     const QString baseName = QFileInfo(QCoreApplication::applicationFilePath()).completeBaseName();
     return baseName.toStdWString();
 }

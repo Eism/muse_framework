@@ -53,8 +53,9 @@ public:
     void importHelperLog();
 
 private:
-    //! Identifier shared with the installer-registered task and the HKLM key;
-    //! the base name of the running executable, e.g. "MuseScore4".
+    //! Identifier shared with the installer-registered task and the HKLM key.
+    //! Uses MUSE_APP_UPDATE_ID when configured, falling back to the executable
+    //! base name (e.g. "MuseScore4") so apps without an explicit ID keep working.
     std::wstring appId() const;
 };
 }
