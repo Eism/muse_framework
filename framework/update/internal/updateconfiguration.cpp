@@ -136,16 +136,22 @@ void UpdateConfiguration::setLastDownloadedPackagePath(const muse::io::path_t& p
 
 std::string UpdateConfiguration::checkForAppUpdateUrl() const
 {
-    return !allowUpdateOnPreRelease()
-           ? m_config.value("latest").toString()
-           : m_config.value("latest.test").toString();
+    if (!allowUpdateOnPreRelease()) {
+        return m_config.value("latest").toString();
+    }
+
+    const std::string preview = m_config.value("latest.preview").toString();
+    return !preview.empty() ? preview : m_config.value("latest.test").toString();
 }
 
 std::string UpdateConfiguration::previousAppReleasesNotesUrl() const
 {
-    return !allowUpdateOnPreRelease()
-           ? m_config.value("all").toString()
-           : m_config.value("all.test").toString();
+    if (!allowUpdateOnPreRelease()) {
+        return m_config.value("all").toString();
+    }
+
+    const std::string preview = m_config.value("all.preview").toString();
+    return !preview.empty() ? preview : m_config.value("all.test").toString();
 }
 
 muse::network::RequestHeaders UpdateConfiguration::updateHeaders() const
