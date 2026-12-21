@@ -41,6 +41,9 @@ public:
     virtual bool allowUpdateOnPreRelease() const = 0;
     virtual void setAllowUpdateOnPreRelease(bool allow) = 0;
 
+    virtual bool useTestUpdateFeed() const = 0;
+    virtual void setUseTestUpdateFeed(bool use) = 0;
+
     virtual bool allowInPlaceMajorUpgrade() const = 0;
 
     virtual bool needCheckForUpdate() const = 0;

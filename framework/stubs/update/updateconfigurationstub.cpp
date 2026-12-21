@@ -37,6 +37,15 @@ void UpdateConfigurationStub::setAllowUpdateOnPreRelease(bool)
 {
 }
 
+bool UpdateConfigurationStub::useTestUpdateFeed() const
+{
+    return false;
+}
+
+void UpdateConfigurationStub::setUseTestUpdateFeed(bool)
+{
+}
+
 bool UpdateConfigurationStub::allowInPlaceMajorUpgrade() const
 {
     return false;

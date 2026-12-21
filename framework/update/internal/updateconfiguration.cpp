@@ -34,6 +34,7 @@ static const std::string module_name("update");
 
 static const Settings::Key CHECK_FOR_UPDATE_KEY(module_name, "application/checkForUpdate");
 static const Settings::Key ALLOW_UPDATE_ON_PRERELEASE(module_name, "application/allowUpdateOnPreRelease");
+static const Settings::Key USE_TEST_UPDATE_FEED_KEY(module_name, "application/useTestUpdateFeed");
 static const Settings::Key SKIPPED_VERSION_KEY(module_name, "application/skippedVersion");
 static const Settings::Key INSTALLING_VERSION_KEY(module_name, "application/installingVersion");
 static const Settings::Key LAST_DOWNLOADED_PACKAGE_KEY(module_name, "application/lastDownloadedPackage");
@@ -55,6 +56,7 @@ void UpdateConfiguration::init()
     allowUpdateOnPreRelease = false;
 #endif
     settings()->setDefaultValue(ALLOW_UPDATE_ON_PRERELEASE, Val(allowUpdateOnPreRelease));
+    settings()->setDefaultValue(USE_TEST_UPDATE_FEED_KEY, Val(false));
 
     settings()->setDefaultValue(AUTO_UPDATE_KEY, Val(true));
 }
@@ -72,6 +74,16 @@ bool UpdateConfiguration::allowUpdateOnPreRelease() const
 void UpdateConfiguration::setAllowUpdateOnPreRelease(bool allow)
 {
     settings()->setSharedValue(ALLOW_UPDATE_ON_PRERELEASE, Val(allow));
+}
+
+bool UpdateConfiguration::useTestUpdateFeed() const
+{
+    return settings()->value(USE_TEST_UPDATE_FEED_KEY).toBool();
+}
+
+void UpdateConfiguration::setUseTestUpdateFeed(bool use)
+{
+    settings()->setSharedValue(USE_TEST_UPDATE_FEED_KEY, Val(use));
 }
 
 bool UpdateConfiguration::allowInPlaceMajorUpgrade() const
@@ -136,6 +148,13 @@ void UpdateConfiguration::setLastDownloadedPackagePath(const muse::io::path_t& p
 
 std::string UpdateConfiguration::checkForAppUpdateUrl() const
 {
+    if (useTestUpdateFeed()) {
+        const std::string test = m_config.value("latest.test").toString();
+        if (!test.empty()) {
+            return test;
+        }
+    }
+
     if (!allowUpdateOnPreRelease()) {
         return m_config.value("latest").toString();
     }
@@ -146,6 +165,13 @@ std::string UpdateConfiguration::checkForAppUpdateUrl() const
 
 std::string UpdateConfiguration::previousAppReleasesNotesUrl() const
 {
+    if (useTestUpdateFeed()) {
+        const std::string test = m_config.value("all.test").toString();
+        if (!test.empty()) {
+            return test;
+        }
+    }
+
     if (!allowUpdateOnPreRelease()) {
         return m_config.value("all").toString();
     }

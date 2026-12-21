@@ -48,6 +48,9 @@ public:
     bool allowUpdateOnPreRelease() const override;
     void setAllowUpdateOnPreRelease(bool allow) override;
 
+    bool useTestUpdateFeed() const override;
+    void setUseTestUpdateFeed(bool use) override;
+
     bool allowInPlaceMajorUpgrade() const override;
 
     bool needCheckForUpdate() const override;

@@ -35,6 +35,9 @@ public:
     MOCK_METHOD(bool, allowUpdateOnPreRelease, (), (const, override));
     MOCK_METHOD(void, setAllowUpdateOnPreRelease, (bool), (override));
 
+    MOCK_METHOD(bool, useTestUpdateFeed, (), (const, override));
+    MOCK_METHOD(void, setUseTestUpdateFeed, (bool), (override));
+
     MOCK_METHOD(bool, allowInPlaceMajorUpgrade, (), (const, override));
 
     MOCK_METHOD(bool, needCheckForUpdate, (), (const, override));
